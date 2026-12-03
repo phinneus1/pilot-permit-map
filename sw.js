@@ -1,5 +1,5 @@
 // Keeps the app itself available offline. Maps, place lookup and routing still need internet.
-const CACHE = "pilotpermit-v3";
+const CACHE = "pilotpermit-v4";
 const SHELL = ["./", "index.html", "app.css", "app.js", "lib/parser.js", "lib/geo.js", "lib/store.js", "lib/extract.js", "lib/export.js",
   "manifest.webmanifest", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png",
   "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css",

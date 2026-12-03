@@ -120,7 +120,8 @@ function newDraft({ fileName, blobs = [], pages, routePageIndices = [], text, no
 }
 const fieldsFrom = f => ({ permitNumber: f.permitNumber, issuingState: f.issuingState, origin: f.origin, destination: f.destination,
   routeDescription: f.routeDescription, restrictions: f.restrictions, specialInstructions: f.specialInstructions,
-  effectiveDate: f.effectiveDate || "", expirationDate: f.expirationDate || "", waypointsText: f.waypoints.join("\n") });
+  effectiveDate: f.effectiveDate || "", expirationDate: f.expirationDate || "", waypointsText: f.waypoints.join("\n"),
+  routeRoads: f.routeRoads || [], directionSteps: f.directionSteps || [] });
 
 // ---------------- review / edit ----------------
 function reviewView() {
@@ -143,6 +144,8 @@ function reviewView() {
     <div class="card"><h2>Stops to plot, in permit order</h2>
       <p class="mut small" style="margin-top:0">One per line, first to last. The map follows them in this order and never rearranges them. To pin a stop exactly, add <b>@ lat,lon</b> after it.</p>
       <textarea id="v-stops" rows="7">${esc(d.waypointsText)}</textarea></div>
+    ${d.routeRoads?.length ? `<div class="card"><h2>Roads on this permit, in order</h2><p style="margin:0">${esc(d.routeRoads.join("  →  "))}</p>
+      <p class="mut small" style="margin-bottom:0">${d.directionSteps?.length || 0} turn-by-turn lines were read. Roads can't be placed on the map by name alone, so the stops above are the towns and exits the permit names. Add a town along any road you want the line to follow.</p></div>` : ""}
     <div class="card"><h2>Text read from the permit</h2>
       <p class="mut small" style="margin-top:0">${d.pages.length ? "This is what the app read from the route page. Fix anything, then tap the button to refill the fields." : "Paste or type the permit text here, then tap the button to fill in the fields above."}</p>
       <textarea id="v-text" class="big">${esc(d.text)}</textarea>
@@ -201,10 +204,12 @@ async function plotPermit(id, onStatus) {
   const lines = stopsOf(p);
   const say = onStatus || (t => { const e = document.getElementById("plot-status"); if (e) { e.hidden = false; e.textContent = t; } });
   if (lines.length < 2) { say("Need at least two stops to draw a route."); return; }
-  const { points, failed } = await geocodeStops(lines, say);
-  let result = { line: [], straight: true, miles: 0 };
-  if (points.length >= 2) { say("Drawing the driving path through the stops, in order…"); result = await drivingLine(points); }
-  Object.assign(p, { points, failed, line: result.line, straight: result.straight, miles: result.miles });
+  const state = p.issuingState || "";
+  const { points, failed, notes } = await geocodeStops(lines, say, { state });
+  let result = { line: [], straight: true, miles: 0, errors: [] };
+  if (points.length >= 2) { say("Drawing the driving path through the stops, in order…"); result = await drivingLine(points, say, { state }); }
+  else if (points.length === 1) result.errors = ["Only one stop could be placed on the map, so there is no path to draw."];
+  Object.assign(p, { points, failed, geoNotes: notes, line: result.line, straight: result.straight, miles: result.miles, routeErrors: result.errors, plottedAt: Date.now() });
   await savePermit(p);
   if (!onStatus && location.hash === "#/permit/" + id) await route();
   return p;
@@ -235,7 +240,10 @@ async function detailView(p) {
   const links = [["Open in Google Maps", googleMapsUrl(pts)], ["Open in Apple Maps", appleMapsUrl(pts)], ["Open in inRoute (Enroute)", inRouteUrl(pts)]];
   const dropped = links[0][1]?.dropped;
   const stops = stopsOf(p);
-  const missing = new Set(p.failed || []);
+  const failedList = (p.failed || []).map(f => typeof f === "string" ? { name: f, reason: "no map match for that text" } : f);
+  const missing = new Set(failedList.map(f => f.name));
+  const pro = localStorage.getItem("inroutePro") === "1";
+  const warn8 = pts.length > 8 && !pro && sessionStorage.getItem("dismiss8") !== "1";
   setView(`
     <p><a href="#/">← All permits</a></p>
     <div class="row" style="justify-content:space-between"><h1 style="margin:0">${esc(title(p))}</h1><span class="badge ${k}">${esc(s)}</span></div>
@@ -251,10 +259,14 @@ async function detailView(p) {
       <div class="row"><button class="acc" id="b-share">Send to inRoute (share)</button>
         <button class="sec" id="b-inr">Save .inr file</button>
         <button class="sec" id="b-gpx">Save .gpx file</button><button class="sec" id="b-kml">Save .kml file</button></div>
-      <p class="mut small" style="margin-bottom:0">${pts.length} stops, in permit order, as an inRoute file (.inr). In the share sheet pick <b>inRoute</b> (under "More" if you don't see it), or open the saved file from Files. ${pts.length > 8 ? "<b>Free inRoute only takes 8 places per import; inRoute Pro takes more.</b>" : ""}</p>` : ""}
+      <p class="mut small" style="margin-bottom:0">${pts.length} stops, in permit order, as an inRoute file (.inr). In the share sheet pick <b>inRoute</b> (under "More" if you don't see it), or open the saved file from Files. </p>
+      ${warn8 ? `<div class="notice" id="note8">Free inRoute only takes 8 places per import; inRoute Pro takes more. <button class="sec" id="b-dis8" style="min-height:36px;padding:6px 12px">Dismiss</button></div>` : ""}
+      <label style="display:flex;gap:10px;align-items:center;margin:8px 0 0"><input type="checkbox" id="c-pro" style="width:22px;height:22px" ${pro ? "checked" : ""}> I have inRoute Pro (no 8-place limit)</label>` : ""}
       <div class="notice" id="plot-status" hidden></div>
-      ${pts.length >= 2 && p.straight ? `<div class="notice err">The driving path service wasn't reachable, so the dotted line is just straight lines between the stops. Tap "Re-plot route" when you have signal.</div>` : ""}
-      ${missing.size ? `<div class="notice err">Couldn't find on the map: ${[...missing].map(esc).join("; ")}. Edit the permit and fix the spelling, or pin it with <b>Name @ lat,lon</b>.</div>` : ""}
+      ${pts.length >= 2 && p.straight && !(p.routeErrors || []).length ? `<div class="notice err">Part of the line is just straight lines between stops. Tap "Re-plot route" when you have signal.</div>` : ""}
+      ${failedList.length ? `<div class="notice err"><b>Couldn't place ${failedList.length} stop${failedList.length > 1 ? "s" : ""} on the map:</b><ul style="margin:6px 0 0 18px;padding:0">${failedList.map(f => `<li>${esc(f.name)}: ${esc(f.reason)}</li>`).join("")}</ul>Tap Edit to fix the spelling or pin one with <b>Name @ lat,lon</b>. The route below skips these.</div>` : ""}
+      ${(p.geoNotes || []).length ? `<div class="notice">${p.geoNotes.map(esc).join("<br>")}</div>` : ""}
+      ${(p.routeErrors || []).length ? `<div class="notice err"><b>Routing problems:</b><ul style="margin:6px 0 0 18px;padding:0">${p.routeErrors.map(e => `<li>${esc(e)}</li>`).join("")}</ul>${pts.length >= 2 ? "Dotted lines are straight lines between stops. The route file still exports. Tap Re-plot route to try again." : ""}</div>` : ""}
       ${dropped ? `<div class="notice">Google Maps only takes about 9 in-between stops, so ${dropped} of ${pts.length - 2} were skipped in that link (evenly spaced ones were kept). Use inRoute or Apple Maps for every stop.</div>` : ""}
       <div class="notice">The line is a normal driving path through your stops in permit order. It is <b>not</b> a truck-legal route. The permit's written route is what you follow.</div>
     </div>
@@ -263,7 +275,8 @@ async function detailView(p) {
     <div class="card"><h2>Permit details</h2><dl>
       ${[["Authorized route", p.routeDescription], ["Restrictions", p.restrictions], ["Special instructions", p.specialInstructions]].map(([a, b]) => b ? `<dt>${a}</dt><dd>${esc(b)}</dd>` : "").join("")}
       <dt>File</dt><dd id="filelinks">${esc(p.fileName || "")}</dd></dl>
-      ${p.notes ? `<p class="mut small">${esc(p.notes)}</p>` : ""}
+      ${typeof p.notes === "string" && p.notes ? `<p class="mut small">${esc(p.notes)}</p>` : ""}
+      ${p.routeRoads?.length ? `<dt>Roads on the permit, in order</dt><dd>${esc(p.routeRoads.join("  →  "))}</dd>` : ""}
       ${p.pages?.length ? `<details><summary class="mut">Text read from the permit</summary><div class="pre">${esc(p.pages.map(x => x.text).join("\n\n--- next page ---\n\n"))}</div></details>` : ""}</div>
   `);
   const map = baseMap("m1");
@@ -279,6 +292,8 @@ async function detailView(p) {
   document.getElementById("b-inr")?.addEventListener("click", () => { download(makeFile(p, "inr")); toast("Saved to Downloads in Files.", 5000); });
   document.getElementById("b-gpx")?.addEventListener("click", () => { download(makeFile(p, "gpx")); toast("Saved to Downloads in Files.", 5000); });
   document.getElementById("b-kml")?.addEventListener("click", () => { download(makeFile(p, "kml")); toast("Saved to Downloads in Files.", 5000); });
+  document.getElementById("b-dis8")?.addEventListener("click", () => { sessionStorage.setItem("dismiss8", "1"); document.getElementById("note8")?.remove(); });
+  document.getElementById("c-pro")?.addEventListener("change", e => { localStorage.setItem("inroutePro", e.target.checked ? "1" : "0"); route(); });
   document.getElementById("b-plot").onclick = async e => { e.target.disabled = true; await plotPermit(p.id); };
   document.getElementById("b-del").onclick = async () => { if (confirm(`Delete "${title(p)}" from this iPad?`)) { await deletePermit(p.id); toast("Deleted."); location.hash = "#/"; } };
 }
