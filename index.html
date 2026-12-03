@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Pilot Permit">
+<meta name="theme-color" content="#14213d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="app.css">
+<title>Pilot Permit</title>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/"><img src="icons/icon-192.png" alt="" width="34" height="34"> Pilot Permit</a>
+  <nav>
+    <a href="#/" data-nav="permits">Permits</a>
+    <a href="#/map" data-nav="map">All routes map</a>
+  </nav>
+</header>
+<main id="view" aria-live="polite"></main>
+<div id="toast" role="status" hidden></div>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
